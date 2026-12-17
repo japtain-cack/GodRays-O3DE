@@ -46,6 +46,7 @@ namespace GodRays
         void Activate() override;
         void Deactivate() override;
         AZ::RPI::PassSystemInterface::OnReadyLoadTemplatesEvent::Handler m_loadTemplatesHandler;
+        bool m_initialized = false;
         ////////////////////////////////////////////////////////////////////////
 
     };

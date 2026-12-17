@@ -142,47 +142,54 @@ namespace GodRays
 
     void GodRaysSystemComponent::Activate()
     {
+        m_initialized = false;
         auto* passSystem = AZ::RPI::PassSystemInterface::Get();
-        AZ_Assert(passSystem, "Cannot get the pass system.");
-        if (passSystem)
+        if (!passSystem)
         {
-            // PassFactory has no remove API in 26.10. A second Activate must not assert.
-            auto addCreator = [passSystem](const char* className, AZ::RPI::PassCreator create)
-            {
-                const AZ::Name name(className);
-                if (!passSystem->HasCreatorForClass(name))
-                {
-                    passSystem->AddPassCreator(name, create);
-                }
-            };
-            addCreator("GodRaysPass", &GodRaysPass::Create);
-            addCreator("GodRaysParentPass", &GodRaysParentPass::Create);
-            m_loadTemplatesHandler = AZ::RPI::PassSystemInterface::OnReadyLoadTemplatesEvent::Handler([]()
-            {
-                if (auto* system = AZ::RPI::PassSystemInterface::Get())
-                {
-                    system->LoadPassTemplateMappings("Passes/GodRaysPassTemplates.azasset");
-                }
-            });
-            passSystem->ConnectEvent(m_loadTemplatesHandler);
+            AZ_Warning("GodRays", false, "Pass system unavailable; GodRays disabled on this instance.");
+            return;
         }
+
+        // PassFactory has no remove API in 26.10. A second Activate must not assert.
+        auto addCreator = [passSystem](const char* className, AZ::RPI::PassCreator create)
+        {
+            const AZ::Name name(className);
+            if (!passSystem->HasCreatorForClass(name))
+            {
+                passSystem->AddPassCreator(name, create);
+            }
+        };
+        addCreator("GodRaysPass", &GodRaysPass::Create);
+        addCreator("GodRaysParentPass", &GodRaysParentPass::Create);
+        m_loadTemplatesHandler = AZ::RPI::PassSystemInterface::OnReadyLoadTemplatesEvent::Handler([]()
+        {
+            if (auto* system = AZ::RPI::PassSystemInterface::Get())
+            {
+                system->LoadPassTemplateMappings("Passes/GodRaysPassTemplates.azasset");
+            }
+        });
+        passSystem->ConnectEvent(m_loadTemplatesHandler);
         GodRaysRequestBus::Handler::BusConnect();
 
         if (auto* factory = AZ::RPI::FeatureProcessorFactory::Get())
         {
             factory->RegisterFeatureProcessor<GodRaysFeatureProcessor>();
         }
+        m_initialized = true;
     }
 
     void GodRaysSystemComponent::Deactivate()
     {
-        m_loadTemplatesHandler.Disconnect();
-        if (auto* factory = AZ::RPI::FeatureProcessorFactory::Get())
+        if (m_initialized)
         {
-            factory->UnregisterFeatureProcessor<GodRaysFeatureProcessor>();
+            m_loadTemplatesHandler.Disconnect();
+            if (auto* factory = AZ::RPI::FeatureProcessorFactory::Get())
+            {
+                factory->UnregisterFeatureProcessor<GodRaysFeatureProcessor>();
+            }
+            GodRaysRequestBus::Handler::BusDisconnect();
+            m_initialized = false;
         }
-
-        GodRaysRequestBus::Handler::BusDisconnect();
     }
 
 } // namespace GodRays
