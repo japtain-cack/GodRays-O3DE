@@ -17,11 +17,11 @@ namespace GodRays
         {
             return std::isfinite(value) ? AZStd::clamp(value, minimum, maximum) : fallback;
         }
-        const GodRaysData* GetSettings(const AZ::RPI::RenderPipeline* pipeline)
+        bool GetSettings(const AZ::RPI::RenderPipeline* pipeline, GodRaysData& outData)
         {
             const auto* scene = pipeline ? pipeline->GetScene() : nullptr;
             const auto* fp = scene ? scene->GetFeatureProcessor<GodRaysFeatureProcessorInterface>() : nullptr;
-            return fp ? fp->GetActiveGodRays() : nullptr;
+            return fp && fp->GetActiveGodRays(outData);
         }
     }
 
@@ -32,14 +32,16 @@ namespace GodRays
     GodRaysParentPass::GodRaysParentPass(const AZ::RPI::PassDescriptor& descriptor) : ParentPass(descriptor) {}
     bool GodRaysParentPass::IsEnabled() const
     {
-        return ParentPass::IsEnabled() && r_godRays && GetSettings(GetRenderPipeline()) != nullptr;
+        GodRaysData data;
+        return ParentPass::IsEnabled() && r_godRays && GetSettings(GetRenderPipeline(), data);
     }
     void GodRaysParentPass::FrameBeginInternal(FramePrepareParams params)
     {
-        if (const auto* data = GetSettings(GetRenderPipeline()))
+        GodRaysData data;
+        if (GetSettings(GetRenderPipeline(), data))
         {
             float scale = 0.5f;
-            switch (data->m_configuration.m_resolution)
+            switch (data.m_configuration.m_resolution)
             {
             case GodRaysResolution::Full: scale = 1.0f; break;
             case GodRaysResolution::Quarter: scale = 0.25f; break;
@@ -76,10 +78,10 @@ namespace GodRays
     }
     void GodRaysPass::FrameBeginInternal(FramePrepareParams params)
     {
-        const auto* data = GetSettings(GetRenderPipeline());
-        if (data && m_shaderResourceGroup)
+        GodRaysData data;
+        if (GetSettings(GetRenderPipeline(), data) && m_shaderResourceGroup)
         {
-            const auto& cfg = data->m_configuration;
+            const auto& cfg = data.m_configuration;
             auto set = [this](const char* name, const AZ::Vector4& value)
             {
                 auto index = m_shaderResourceGroup->FindShaderInputConstantIndex(AZ::Name(name));
@@ -90,8 +92,9 @@ namespace GodRays
                 Bounded(cfg.m_falloff, 2.0f, 0.0f, 8.0f),
                 Bounded(cfg.m_sourceRadius, 0.35f, 0.02f, 1.5f),
                 Bounded(cfg.m_sourceSoftness, 0.65f, 0.01f, 1.0f)));
+            const float sourceStrength = Bounded(data.m_sourceStrength, 0.0f, 0.0f, 1.0f);
             set("m_mix", AZ::Vector4(
-                Bounded(cfg.m_intensity, 0.15f, 0.0f, 4.0f),
+                Bounded(cfg.m_intensity * sourceStrength, 0.15f, 0.0f, 4.0f),
                 Bounded(cfg.m_maxBrightness, 0.25f, 0.0f, 4.0f),
                 Bounded(cfg.m_backgroundAmount, 0.0f, 0.0f, 1.0f),
                 Bounded(cfg.m_endFadeStart, 0.8f, 0.0f, 0.99f)));
@@ -103,7 +106,7 @@ namespace GodRays
                 Bounded(cfg.m_color.GetR(), 1.0f, 0.0f, 1.0f),
                 Bounded(cfg.m_color.GetG(), 0.95f, 0.0f, 1.0f),
                 Bounded(cfg.m_color.GetB(), 0.85f, 0.0f, 1.0f), 0.0f));
-            set("m_direction", AZ::Vector4(data->m_direction, 0.0f));
+            set("m_direction", AZ::Vector4(data.m_direction, 0.0f));
             if (auto* parent = GetParent())
             {
                 if (auto* binding = parent->FindAttachmentBinding(AZ::Name("Depth")); binding && binding->GetAttachment())

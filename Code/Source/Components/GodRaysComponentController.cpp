@@ -7,6 +7,10 @@
 #include <AzCore/Serialization/EditContext.h>
 #include <Atom/RPI.Public/RPISystemInterface.h>
 #include <Atom/RPI.Public/Scene.h>
+#include <AtomLyIntegration/CommonFeatures/CoreLights/DirectionalLightBus.h>
+#include <AzCore/Math/MathUtils.h>
+#include <algorithm>
+#include <cmath>
 
 namespace GodRays
 {
@@ -105,6 +109,9 @@ namespace GodRays
     void GodRaysComponentController::Activate(AZ::EntityId entityId)
     {
         m_entityId = entityId;
+        m_direction = AZ::Vector3::CreateAxisY();
+        m_sourceStrength = 0.0f;
+        m_handle = InvalidGodRaysHandle;
         m_featureProcessor = AZ::RPI::Scene::GetFeatureProcessorForEntity<GodRaysFeatureProcessorInterface>(entityId);
         if (!m_featureProcessor)
         {
@@ -115,21 +122,29 @@ namespace GodRays
             return;
         }
         m_handle = m_featureProcessor->AcquireGodRays();
-        m_handle->m_entityId = entityId;
-        m_handle->m_configuration = m_configuration;
+        if (m_handle == InvalidGodRaysHandle)
+        {
+            m_featureProcessor = nullptr;
+            return;
+        }
         AZ::Transform world = AZ::Transform::CreateIdentity();
         AZ::TransformBus::EventResult(world, entityId, &AZ::TransformBus::Events::GetWorldTM);
         OnTransformChanged(world, world);
+        RefreshSourceStrength();
+        PushData();
         AZ::TransformNotificationBus::Handler::BusConnect(entityId);
+        AZ::TickBus::Handler::BusConnect();
     }
 
     void GodRaysComponentController::Deactivate()
     {
+        AZ::TickBus::Handler::BusDisconnect();
         AZ::TransformNotificationBus::Handler::BusDisconnect();
-        if (m_featureProcessor && m_handle)
+        if (m_featureProcessor && m_handle != InvalidGodRaysHandle)
         {
             m_featureProcessor->ReleaseGodRays(m_handle);
         }
+        m_handle = InvalidGodRaysHandle;
         m_featureProcessor = nullptr;
         m_entityId.SetInvalid();
     }
@@ -137,21 +152,79 @@ namespace GodRays
     void GodRaysComponentController::SetConfiguration(const GodRaysComponentConfig& config)
     {
         m_configuration = config;
-        if (m_handle)
-        {
-            m_handle->m_configuration = config;
-        }
+        PushData();
     }
     const GodRaysComponentConfig& GodRaysComponentController::GetConfiguration() const { return m_configuration; }
 
     void GodRaysComponentController::OnTransformChanged(const AZ::Transform&, const AZ::Transform& world)
     {
-        if (m_handle)
-        {
-            const auto direction = world.GetBasisY();
-            m_handle->m_direction = direction.IsFinite() && direction.GetLengthSq() > 0.0001f
-                ? direction.GetNormalized() : AZ::Vector3::CreateAxisY();
-        }
+        const auto direction = world.GetBasisY();
+        m_direction = direction.IsFinite() && direction.GetLengthSq() > 0.0001f
+            ? direction.GetNormalized() : AZ::Vector3::CreateAxisY();
+        PushData();
     }
 
+    void GodRaysComponentController::OnTick([[maybe_unused]] float deltaTime, [[maybe_unused]] AZ::ScriptTimePoint time)
+    {
+        RefreshSourceStrength();
+        PushData();
+    }
+
+    void GodRaysComponentController::RefreshSourceStrength()
+    {
+        m_sourceStrength = 0.0f;
+        if (!m_entityId.IsValid())
+        {
+            return;
+        }
+        auto* light = AZ::Render::DirectionalLightRequestBus::FindFirstHandler(m_entityId);
+        if (!light)
+        {
+            return;
+        }
+        const float intensity = light->GetIntensity();
+        if (!std::isfinite(intensity))
+        {
+            return;
+        }
+
+        // Convert the light's configured output into a normalized linear source
+        // response. Ev100 is logarithmic: 2^Ev is proportional to output; Lux is
+        // already linear. The denominator 2.5 matches O3DE's Ev100 illuminance
+        // relation (Ev100 0 = 2.5 lux), so Ev100 4 (default sun) maps to 16.
+        float linear = 0.0f;
+        switch (light->GetIntensityMode())
+        {
+        case AZ::Render::PhotometricUnit::Ev100Illuminance:
+        case AZ::Render::PhotometricUnit::Ev100Luminance:
+            linear = std::exp2(AZ::GetClamp(intensity, -40.0f, 40.0f));
+            break;
+        case AZ::Render::PhotometricUnit::Lux:
+        default:
+            linear = std::max(intensity, 0.0f) / 2.5f;
+            break;
+        }
+        if (!std::isfinite(linear) || linear <= 0.0f)
+        {
+            return;
+        }
+        // Smooth saturating response: zero at dark, ~0.94 at default sun output,
+        // ~0.52 at full moon (0.1 Ev), ~0.35 at quarter-phase moon, fading
+        // continuously to zero through the sunrise/sunset horizon band.
+        m_sourceStrength = linear / (linear + 1.0f);
+    }
+
+    void GodRaysComponentController::PushData()
+    {
+        if (!m_featureProcessor || m_handle == InvalidGodRaysHandle)
+        {
+            return;
+        }
+        GodRaysData data;
+        data.m_configuration = m_configuration;
+        data.m_direction = m_direction;
+        data.m_sourceStrength = m_sourceStrength;
+        data.m_entityId = m_entityId;
+        m_featureProcessor->UpdateGodRays(m_handle, data);
+    }
 }
