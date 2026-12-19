@@ -24,10 +24,20 @@ only places the indicator. Shadow maps are not required.
 The pass is inserted after `CloudscapeRasterPass` when that pass exists, otherwise
 after `CelestialCycleNightPass`, otherwise immediately before `TransparentPass`.
 With both optional gems enabled the order is night sky, clouds, god rays, then
-transparent objects. Only the first enabled GodRays component is rendered. Shafts
-are skipped while that Directional Light is disabled or its intensity is 0, so a
-CelestialCycle sun that has set does not keep drawing rays. The Intensity slider
-is not multiplied by the light's Ev100 value.
+transparent objects.
+
+Multiple GodRays components can coexist (for example on both Sun and Moon
+entities); the single screen-space pass renders the strongest enabled source by
+`sourceStrength * Intensity`. Each component samples its Directional Light's
+intensity on the simulation/main thread and publishes a source snapshot to the
+per-scene feature processor under a lock; the pass never queries light or
+component buses on the render thread. Light response is continuous rather than
+a binary intensity>0 switch: Ev100 is linearized as `2^Ev` (Lux is divided by
+2.5), then mapped through `linear / (linear + 1)` so sunrise/sunset fades to dark
+smoothly, moonlight scales with lunar phase, and the sun/moon handoff gap fades
+to zero before switching sources. The component `Intensity` slider then scales
+the artistic ray strength independently. Disabling the light or reducing its
+intensity to dark fades the shafts out smoothly.
 
 ## Parameters
 
@@ -38,7 +48,7 @@ is not multiplied by the light's Ev100 value.
 | Falloff | 2 | Exponential attenuation over normalized path distance |
 | Source radius | 0.35 | Local source mask radius, in screen heights |
 | Source softness | 0.65 | Soft edge as a fraction of radius |
-| Intensity | 0.15 | Linear multiplier of added HDR light |
+| Intensity | 0.15 | Linear multiplier of added HDR light, further scaled by the owning light's continuous source response |
 | Max brightness | 0.25 | Cap on the largest added RGB channel, preserving hue |
 | Background amount | 0 | 0 accents partial occlusion; 1 includes open-source glow |
 | Screen edge fade | 0.3 | Offscreen fade distance, in screen heights |

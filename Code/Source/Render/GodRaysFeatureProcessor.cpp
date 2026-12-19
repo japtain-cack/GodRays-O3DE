@@ -7,10 +7,10 @@
  */
 
 #include "GodRaysFeatureProcessor.h"
+#include <AzCore/Math/MathUtils.h>
 #include <AzCore/Serialization/SerializeContext.h>
 #include <Atom/RPI.Public/RenderPipeline.h>
 #include <Atom/RPI.Reflect/Pass/PassRequest.h>
-#include <AtomLyIntegration/CommonFeatures/CoreLights/DirectionalLightBus.h>
 
 namespace GodRays
 {
@@ -37,7 +37,8 @@ namespace GodRays
             pass->QueueForRemoval();
         }
         m_passes.clear();
-        m_instances.clear();
+        AZStd::lock_guard<AZStd::mutex> lock(m_stateMutex);
+        m_slots.clear();
     }
 
     void GodRaysFeatureProcessor::Simulate([[maybe_unused]] const FeatureProcessor::SimulatePacket& packet)
@@ -107,40 +108,69 @@ namespace GodRays
 
     GodRaysHandle GodRaysFeatureProcessor::AcquireGodRays()
     {
-        if (!m_instances.empty())
+        AZStd::lock_guard<AZStd::mutex> lock(m_stateMutex);
+        if (m_nextHandle == InvalidGodRaysHandle)
         {
-            AZ_Warning("GodRays", false,
-                "Another GodRays component is already active. Only the first enabled light with intensity above zero is rendered.");
+            m_nextHandle = 1;
         }
-        auto handle = AZStd::make_shared<GodRaysData>();
-        m_instances.push_back(handle);
-        return handle;
+        GodRaysSlot slot;
+        slot.m_handle = m_nextHandle++;
+        m_slots.push_back(slot);
+        return slot.m_handle;
     }
 
     void GodRaysFeatureProcessor::ReleaseGodRays(GodRaysHandle& handle)
     {
-        AZStd::erase(m_instances, handle);
-        handle.reset();
+        AZStd::lock_guard<AZStd::mutex> lock(m_stateMutex);
+        AZStd::erase_if(m_slots, [handle](const GodRaysSlot& slot)
+        {
+            return slot.m_handle == handle;
+        });
+        handle = InvalidGodRaysHandle;
     }
 
-    const GodRaysData* GodRaysFeatureProcessor::GetActiveGodRays() const
+    void GodRaysFeatureProcessor::UpdateGodRays(GodRaysHandle handle, const GodRaysData& data)
     {
-        for (const auto& instance : m_instances)
+        AZStd::lock_guard<AZStd::mutex> lock(m_stateMutex);
+        for (GodRaysSlot& slot : m_slots)
         {
-            const auto& cfg = instance->m_configuration;
+            if (slot.m_handle == handle)
+            {
+                slot.m_data = data;
+                return;
+            }
+        }
+    }
+
+    bool GodRaysFeatureProcessor::GetActiveGodRays(GodRaysData& outData) const
+    {
+        AZStd::lock_guard<AZStd::mutex> lock(m_stateMutex);
+        const GodRaysSlot* best = nullptr;
+        float bestWeight = 0.0f;
+        for (const GodRaysSlot& slot : m_slots)
+        {
+            const GodRaysComponentConfig& cfg = slot.m_data.m_configuration;
             if (!cfg.m_enabled || cfg.m_intensity <= 0.0f || cfg.m_maxBrightness <= 0.0f)
             {
                 continue;
             }
-            // A disabled Directional Light disconnects this bus. CelestialCycle also
-            // drives the sun intensity to 0 at night. The component Intensity slider
-            // is not multiplied by the light's Ev100 value.
-            auto* light = AZ::Render::DirectionalLightRequestBus::FindFirstHandler(instance->m_entityId);
-            if (light && light->GetIntensity() > 0.0f)
+            const float strength = AZ::GetClamp(slot.m_data.m_sourceStrength, 0.0f, 1.0f);
+            if (strength <= 0.0001f)
             {
-                return instance.get();
+                continue;
+            }
+            const float weight = strength * cfg.m_intensity;
+            if (weight > bestWeight)
+            {
+                best = &slot;
+                bestWeight = weight;
             }
         }
-        return nullptr;
+        if (!best)
+        {
+            return false;
+        }
+        outData = best->m_data;
+        return true;
     }
 }

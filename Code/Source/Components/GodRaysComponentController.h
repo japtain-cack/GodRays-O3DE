@@ -4,12 +4,14 @@
  */
 #pragma once
 #include <AzCore/Component/TransformBus.h>
+#include <AzCore/Component/TickBus.h>
 #include <GodRays/GodRaysFeatureProcessorInterface.h>
 
 namespace GodRays
 {
     class GodRaysComponentController final
         : private AZ::TransformNotificationBus::Handler
+        , private AZ::TickBus::Handler
     {
     public:
         AZ_RTTI(GodRaysComponentController, "{EDE5B080-0E05-4920-AA24-25A1DB4717B2}");
@@ -28,9 +30,14 @@ namespace GodRays
     private:
         AZ_DISABLE_COPY(GodRaysComponentController);
         void OnTransformChanged(const AZ::Transform& local, const AZ::Transform& world) override;
-        GodRaysHandle m_handle;
+        void OnTick(float deltaTime, AZ::ScriptTimePoint time) override;
+        void RefreshSourceStrength();
+        void PushData();
+        GodRaysHandle m_handle = InvalidGodRaysHandle;
         GodRaysFeatureProcessorInterface* m_featureProcessor = nullptr;
         AZ::EntityId m_entityId;
         GodRaysComponentConfig m_configuration;
+        AZ::Vector3 m_direction = AZ::Vector3::CreateAxisY();
+        float m_sourceStrength = 0.0f;
     };
 }
