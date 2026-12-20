@@ -11,4 +11,5 @@ set(FILES
     Include/GodRays/GodRaysBus.h
     Include/GodRays/GodRaysTypeIds.h
     Include/GodRays/GodRaysFeatureProcessorInterface.h
+    Include/GodRays/RenderPassOrder.h
 )

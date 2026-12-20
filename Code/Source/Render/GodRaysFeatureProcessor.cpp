@@ -7,6 +7,8 @@
  */
 
 #include "GodRaysFeatureProcessor.h"
+
+#include <GodRays/RenderPassOrder.h>
 #include <AzCore/Math/MathUtils.h>
 #include <AzCore/Serialization/SerializeContext.h>
 #include <Atom/RPI.Public/RenderPipeline.h>
@@ -68,21 +70,16 @@ namespace GodRays
         {
             return;
         }
-        // Night sky, then clouds, then god rays, then transparent geometry.
-        // Fall through if an optional anchor is missing from this pipeline.
-        bool inserted = false;
-        if (pipeline->FindFirstPass(AZ::Name("CloudscapeRasterPass")))
-        {
-            inserted = pipeline->AddPassAfter(pass, AZ::Name("CloudscapeRasterPass"));
-        }
-        if (!inserted && pipeline->FindFirstPass(AZ::Name("CelestialCycleNightPass")))
-        {
-            inserted = pipeline->AddPassAfter(pass, AZ::Name("CelestialCycleNightPass"));
-        }
-        if (!inserted)
-        {
-            inserted = pipeline->AddPassBefore(pass, AZ::Name("TransparentPass"));
-        }
+        // Night sky, then clouds, then god rays, then weather/hazards, then
+        // transparent geometry (shared RenderPassOrder convention).
+        constexpr RenderPassSlot ownedSlots[] = { RenderPassSlot::GodRays };
+        const RenderPassInsertion insertion = ResolveRenderPassInsertion(
+            ownedSlots, AZ_ARRAY_SIZE(ownedSlots),
+            [pipeline](const char* name) { return pipeline->FindFirstPass(AZ::Name(name)) != nullptr; });
+        const AZ::Name anchorName(RenderPassSlotName(insertion.m_anchor));
+        const bool inserted = insertion.m_mode == RenderPassInsertion::Mode::Before
+            ? pipeline->AddPassBefore(pass, anchorName)
+            : pipeline->AddPassAfter(pass, anchorName);
         if (inserted)
         {
             // Release passes from a previous rebuild of this pipeline.
