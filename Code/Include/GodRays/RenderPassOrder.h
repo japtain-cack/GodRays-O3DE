@@ -10,7 +10,8 @@ namespace GodRays
     //! instead of assuming feature-processor registration order.
     enum class RenderPassSlot : AZ::u8
     {
-        CelestialNight = 0,
+        SurfaceWeather = 0,
+        CelestialNight,
         Clouds,
         GodRays,
         PrecipitationFallback,
@@ -30,6 +31,7 @@ namespace GodRays
     {
         switch (slot)
         {
+        case RenderPassSlot::SurfaceWeather: return "SurfaceWeatherLowPass";
         case RenderPassSlot::CelestialNight: return "CelestialCycleNightPass";
         case RenderPassSlot::Clouds: return "CloudscapeRasterPass";
         case RenderPassSlot::GodRays: return "GodRaysPass";
