@@ -8,4 +8,5 @@
 
 set(FILES
     Tests/Clients/GodRaysTest.cpp
+    Tests/Clients/test_render_pass_order.cpp
 )
